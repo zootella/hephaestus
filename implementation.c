@@ -48,9 +48,16 @@ static void newton_cool(void) {
 	uint32_t now = timer_read32();//QMK's millisecond timer
 	float since = (now - earlier) / 1000.0f;//seconds since last frame
 	earlier = now;
-	for (int k = 0; k < key_count; k++)//loop for each key
-		for (int i = 0; i < 3; i++)//and then for each of the three blocks underneath; blocks cool independently at their own rate
-			temperature[k][i] *= expf(-cool_level[i] * since);//according to Newton's law of cooling: T = T0 * e^(-rate * time)
+	float decay[3];//precompute the three decay factors — same for every key, so 3 expf() calls instead of 312
+	for (int i = 0; i < 3; i++) decay[i] = expf(-cool_level[i] * since);//Newton's law of cooling: T = T0 * e^(-rate * time)
+	for (int k = 0; k < key_count; k++)
+		for (int i = 0; i < 3; i++)
+			temperature[k][i] *= decay[i];//cheap multiply, the expensive math already happened above
+	/*
+	note about performance: the decay factors are precomputed once per frame (3 expf calls), then applied to all 104 keys as cheap multiplies. newton_color is just comparisons and arithmetic.
+
+	and precision: expf() is exact regardless of frame rate — one big step or many small steps give the same answer, unlike the naive linear approximation T -= T * rate * dt which drifts with frame rate. at very low temperatures, float rounding may cause a frame where T * decay rounds back to T, but that's way under our Draper point.
+	*/
 }
 
 //given a temperature say what color the LED should be
