@@ -1,4 +1,5 @@
-# Our experiment
+
+# Exploration of an experiment
 
 ## The laboratory
 
