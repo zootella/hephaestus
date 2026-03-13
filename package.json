@@ -1,0 +1,15 @@
+{
+  "name": "hephaestus",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "packageManager": "pnpm@10.6.5",
+  "scripts": {
+    "eigen": "node eigen.js"
+  },
+  "devDependencies": {
+    "pretty-ms": "^9.3.0"
+  }
+}
