@@ -7,9 +7,13 @@
   },
   "packageManager": "pnpm@10.6.5",
   "scripts": {
-    "eigen": "node eigen.js"
+    "eigen": "node eigen.js",
+    "simulate": "node simulate.js",
+    "test": "node simple.test.js",
+    "demo": "node demo.js"
   },
   "devDependencies": {
-    "pretty-ms": "^9.3.0"
+    "pretty-ms": "^9.3.0",
+    "vitest": "^4.1.0"
   }
 }
