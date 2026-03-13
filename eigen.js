@@ -8,11 +8,11 @@ We imagine three copper blocks stacked beneath each key. A standard key is about
 
 In reality, key-sized copper blocks would all be similar mass, which collapses the eigenmodes together and makes for a boring animation. The 1:10:100 mass ratio is what gives three well-separated timescales (a fast flash, a lingering warmth, and a slow deep heat). So we keep the ratio but at a physically plausible scale: 5g, 50g, 500g. The top block is realistic for a thin copper wafer under a keycap. The bottom block is more like a shared heat sink — heavy, but not absurd.
 */
-const mass1 = 1//kg — a copper cube about 4.8 cm on a side
-const mass2 = 200//kg — a copper boulder
-const mass3 = 3500//kg — a copper monolith
+const mass1 = 100//kg
+const mass2 = 100//kg
+const mass3 = 100//kg
 const specific_heat = 385//J/(kg·K) — copper, not a tuning knob unless you change materials
-const thermal_conductance = 4//W/K — copper-on-copper at ~2 cm² contact area (10k–25k W/m²·K × 0.0002 m²)
+const thermal_conductance = 0.01//W/K — barely touching
 const hit_joules = 100//joules per keystroke (fictional — real keystrokes are ~0.01 J)
 
 let a1 = thermal_conductance / (mass1 * specific_heat)//rate for block 1 (top, lightest — fastest response)
