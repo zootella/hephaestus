@@ -1,6 +1,16 @@
+/*
+Hephaestus, a QMK RGB Matrix custom effect. to install, see the README. in short:
+- copy this file into your keymap folder, named rgb_matrix_user.inc
+- add RGB_MATRIX_CUSTOM_USER = yes to your keymap's rules.mk
+- call hephaestus_heat() from process_record_user() in your keymap.c
+
+QMK includes this file twice: once to collect effect names from the line below, and once, with RGB_MATRIX_CUSTOM_EFFECT_IMPLS defined, for the code
+*/
+RGB_MATRIX_EFFECT(hephaestus)
+
+#ifdef RGB_MATRIX_CUSTOM_EFFECT_IMPLS
 
 #include <math.h>
-#include <stdint.h>
 
 //lightweight "conversation" level — ~+100 for a chat message, ~+250 for a big explanation, fades quickly
 #define half_1 30.0f//30 seconds
@@ -17,8 +27,8 @@
 #define ln2 0.693147f//e ≈ 2.718 is a dimensionless ratio, like pi. when something shrinks proportional to how much is left, e is the shape of that curve regardless of units. ln(2) = "e to what power gives 2?" ≈ 0.693. dividing it by a half-life gives the decay rate
 
 //color bands — temperature in Kelvin, except our LEDs glow these colors, not blackbody. more Rainbow Road than Wilhelm Wien
-typedef struct { float k; uint8_t r, g, b; } color_t;//custom type: temperature threshold and associated RGB color
-static const color_t rainbow[] = {
+typedef struct { float k; uint8_t r, g, b; } stripe_t;//custom type: temperature threshold and associated RGB color
+static const stripe_t rainbow[] = {
 	{   0.0f, 0x00, 0x00, 0x00 },//black (off) at 0 Kelvin
 	{ 100.0f, 0xff, 0x00, 0x00 },//red; we're saying at 100 K the LED is red, and then:
 	{ 200.0f, 0xff, 0xa0, 0x00 },//orange
@@ -32,40 +42,46 @@ static const color_t rainbow[] = {
 
 static const float heat_level[3] = {heat_1, heat_2, heat_3};//kelvin per keystroke for the three blocks
 static const float cool_level[3] = {ln2 / half_1, ln2 / half_2, ln2 / half_3};//precomputed decay rates
+static const uint32_t patience[3] = {(uint32_t)(half_1 * 1000.0f / 4096.0f), (uint32_t)(half_2 * 1000.0f / 4096.0f), (uint32_t)(half_3 * 1000.0f / 4096.0f)};//milliseconds each block waits between coolings, see newton_cool
 
-#define key_count 104//number of keys on the keyboard
-static float temperature[key_count][3];//beneath each key are three blocks, each with its own excitable and decaying temperature
-static uint32_t earlier;//timestamp of last frame, for computing since. static globals are zeroed by the C runtime to begin
+static float temperature[RGB_MATRIX_LED_COUNT][3];//beneath each LED are three blocks, each with its own excitable and decaying temperature
+static uint32_t earlier[3];//timestamp each block last cooled, for computing since. static globals are zeroed by the C runtime to begin
 
-//called on keystroke — adds energy to all three blocks for that key
-void newton_heat(uint8_t key) {//key is the numeric index QMK assigns to each physical key
+//called on keystroke — adds energy to all three blocks for that key. not static, so keymap.c can call it
+void hephaestus_heat(uint8_t row, uint8_t col) {//where the key sits in the switch matrix, from record->event.key
+	if (row >= MATRIX_ROWS || col >= MATRIX_COLS) return;//not a matrix key, an encoder turn for instance
+	uint8_t led = g_led_config.matrix_co[row][col];//QMK's lookup from matrix position to LED number; the two are numbered differently
+	if (led == NO_LED) return;//a key with no LED beneath it
 	for (int i = 0; i < 3; i++)
-		temperature[key][i] += heat_level[i];
+		temperature[led][i] += heat_level[i];
 }
 
-//called once per frame — computes elapsed time and decays all keys, returns nothing
+//called once per frame — cools each block that has waited long enough, returns nothing
 static void newton_cool(void) {
 	uint32_t now = timer_read32();//QMK's millisecond timer
-	float since = (now - earlier) / 1000.0f;//seconds since last frame
-	earlier = now;
-	float decay[3];//precompute the three decay factors — same for every key, so 3 expf() calls instead of 312
-	for (int i = 0; i < 3; i++) decay[i] = expf(-cool_level[i] * since);//Newton's law of cooling: T = T0 * e^(-rate * time)
-	for (int k = 0; k < key_count; k++)
-		for (int i = 0; i < 3; i++)
-			temperature[k][i] *= decay[i];//cheap multiply, the expensive math already happened above
+	for (int i = 0; i < 3; i++) {
+		uint32_t waited = now - earlier[i];//milliseconds since this block last cooled; unsigned subtraction survives the timer wrapping around
+		if (waited < patience[i]) continue;//too soon for this block
+		earlier[i] = now;
+		float decay = expf(-cool_level[i] * (waited / 1000.0f));//Newton's law of cooling: T = T0 * e^(-rate * time)
+		for (int k = 0; k < RGB_MATRIX_LED_COUNT; k++)
+			temperature[k][i] *= decay;//cheap multiply, the expensive math already happened above
+	}
 	/*
-	note about performance: the decay factors are precomputed once per frame (3 expf calls), then applied to all 104 keys as cheap multiplies. newton_color is just comparisons and arithmetic.
+	note about patience: a 32-bit float cannot hold a number closer to 1 than about 0.99999994. cooled every frame, the sprint block's decay factor for a few milliseconds is closer to 1 than that, so it rounds to exactly 1 (never cools) or to 0.99999994 (cools about twice too fast). so each block waits 1/4096 of its half-life between coolings: 7 milliseconds, 2.6 seconds, and 84 seconds for the three presets. each cooling then shrinks the block by 0.017%, far too small to see as a step, and large enough for a float to carry accurately.
 
-	and precision: expf() is exact regardless of frame rate — one big step or many small steps give the same answer, unlike the naive linear approximation T -= T * rate * dt which drifts with frame rate. at very low temperatures, float rounding may cause a frame where T * decay rounds back to T, but that's way under our Draper point.
+	and precision: expf() over the time that actually passed gives the same answer in one big step or many small ones, unlike the naive linear approximation T -= T * rate * dt which drifts with frame rate. so selecting another effect for an hour and coming back cools everything correctly in one step.
+
+	and performance: at most 3 expf() calls and 3 multiplies per LED per frame, usually just the conversation block's.
 	*/
 }
 
 //given a temperature say what color the LED should be
-color_t newton_color(float temperature) {
+static stripe_t newton_color(float temperature) {
 	for (int i = 0; i < (int)stripes - 1; i++) {//walk the rainbow to find which two colors temperature is between
 		if (temperature <= rainbow[i + 1].k) {
 			float t = (temperature - rainbow[i].k) / (rainbow[i + 1].k - rainbow[i].k);//how far between the two: 0.0 all cooler to 1.0 all hot
-			return (color_t){//construct a color_t struct
+			return (stripe_t){//construct a stripe_t struct
 				temperature,//k field — caller won't read it, but the struct requires it
 				(uint8_t)(rainbow[i].r + t * (rainbow[i + 1].r - rainbow[i].r)),//mix each channel: lower color + t * (upper color - lower color)
 				(uint8_t)(rainbow[i].g + t * (rainbow[i + 1].g - rainbow[i].g)),
@@ -76,20 +92,17 @@ color_t newton_color(float temperature) {
 	return rainbow[stripes - 1];//off the chart, return full white
 }
 
-//QMK hook — called every frame to set LED colors. we cool all keys, then color each one.
-bool rgb_matrix_indicators_advanced_user(uint8_t led_min, uint8_t led_max) {
-	newton_cool();//cool all keys by the time elapsed since last frame
+//the effect — QMK calls this to draw each frame, in batches of LEDs. we cool all keys once, then color each one
+static bool hephaestus(effect_params_t *params) {
+	RGB_MATRIX_USE_LIMITS(led_min, led_max);//this batch's range of LEDs
+	if (params->iter == 0) newton_cool();//first batch of the frame
+	uint8_t v = rgb_matrix_config.hsv.v;//the keyboard's brightness setting, 0 to 255
 	for (uint8_t i = led_min; i < led_max; i++) {
 		float sum = temperature[i][0] + temperature[i][1] + temperature[i][2];//sum the three blocks
-		color_t c = newton_color(sum);//map to a color
-		rgb_matrix_set_color(i, c.r, c.g, c.b);//set the LED
+		stripe_t c = newton_color(sum);//map to a color
+		rgb_matrix_set_color(i, scale8(c.r, v), scale8(c.g, v), scale8(c.b, v));//set the LED, dimmed to the brightness setting
 	}
-	return false;
+	return rgb_matrix_check_finished_leds(led_max);//tell QMK whether more batches remain
 }
 
-//QMK hook — called on every keypress and release. we heat the key that was pressed.
-bool process_record_user(uint16_t keycode, keyrecord_t *record) {
-	if (record->event.pressed)//only on press, not release
-		newton_heat(record->event.key.row * MATRIX_COLS + record->event.key.col);//heat the key that was pressed
-	return true;//let QMK continue processing the key normally
-}
+#endif
